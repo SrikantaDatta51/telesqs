@@ -13,6 +13,12 @@
 - Log lines longer than 2000 bytes are truncated with a `...[snipped N bytes]` marker instead of flooding stderr.
 - README rewritten: table of contents, a quickstart split into build-the-binary / run-locally-via-Docker / deploy-on-Linux-servers, the full AWS credential-resolution chain, a Configuration section with worked YAML examples, and the config-driven routing/escalation/stale-node design rationale.
 
+**Release artifact** (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w"`):
+
+| File | MD5 |
+| --- | --- |
+| `telesqs-v0.2.0-linux-amd64` | `90095c61d552f034514d3510c2ce9268` |
+
 ## v0.1.0 — 2026-07-16
 
 Initial release.

@@ -152,30 +152,12 @@ be imported by any module outside this repo.
 
 ## Architecture
 
-```
-Telegraf  --(execd stdin, JSON lines)-->  telesqs
-                                             │
-                              ┌──────────────┼──────────────┐
-                              ▼              ▼              ▼
-                           decode  -->   dispatch    -->  envelope + compress
-                                       (every queue in       (gzip when
-                                        config.yaml whose      payload
-                                        match condition        exceeds
-                                        fires gets a copy;      threshold)
-                                        windowed entries              │
-                                        merge per node until          ▼
-                                        the next flush)         publish (batched,
-                                                                  retry + backoff,
-                                                                  per queue name)
-                                                                        │
-                                          ┌─────────────────────────────┼─────────────────────┐
-                                          ▼                             ▼                     ▼
-                                   <queue A, per                 <queue B, per          <queue N, per
-                                    config.yaml>                  config.yaml>           config.yaml>
-```
+![telesqs architecture: Telegraf pipes execd JSON into telesqs, which decodes, dispatches against config.yaml's match rules, envelopes/compresses, and publishes to every queue that matched](docs/architecture.png)
 
-A rendered, visual version of this diagram is linked from the project's
-release notes.
+Four fixed stages regardless of how many queues a deployment configures;
+only the dispatch stage's outcome, which queues get a copy, is
+config-driven. The four queues pictured above are one worked example (the
+shipped `config.yaml`), not a fixed set.
 
 - **decode** (`metric.go`) - reads one JSON object per line off stdin,
   matching Telegraf's execd `data_format = "json"` output.

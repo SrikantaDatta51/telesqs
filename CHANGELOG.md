@@ -2,16 +2,16 @@
 
 ## v0.2.0 — 2026-07-16
 
-- Tag/field-value reroute rules (`REROUTE_RULES`): match a specific metric's tag or field value and send an additional escalation message to `fleet-alerts-critical`, without changing the metric's normal routing. Rules targeting the critical queue are dropped at startup (logged once) if that queue isn't configured.
-- Stale/down-node detection: after `STALE_NODE_THRESHOLD` (default 3) consecutive flush windows with no metric for a node, synthesizes one `fleet-node-status` DOWN message (escalatable via the same reroute rules), and a symmetric UP message the moment the node reports again.
+- YAML config file (`queues.go`: `MatchRule` + `QueueConfig`) replaces environment-variable queue wiring: each queue in `config.yaml` pairs a name/URL with a match condition (metric name, tag equality, field equality, or a numeric field threshold). No queue name is baked into the binary; the same queue may appear in more than one entry so a metric can feed a windowed queue and also escalate to a second queue immediately (see the worked examples in the shipped `config.yaml`).
+- Stale/down-node detection: after `stale_node_threshold` (default 3, set in `config.yaml`) consecutive flush windows with no metric for a node, synthesizes one `node_status` DOWN message, and a symmetric UP message the moment the node reports again. These synthetic events are dispatched through the same generic match logic as every other metric, no special-cased routing branch.
 - Restructured into a standard `cmd/telesqs` + `internal/telesqs` Go layout.
 - `SQS_ENDPOINT_URL` override so the adapter (and its tests) can target a local SQS-compatible emulator instead of real AWS.
-- Local ElasticMQ emulator via `docker-compose.yml` + `deploy/elasticmq.conf`, with the three queues pre-declared.
+- Local ElasticMQ emulator via `docker-compose.yml` + `deploy/elasticmq.conf`, with the queues from the shipped `config.yaml` example pre-declared.
 - Integration tests (`internal/telesqs/integration_test.go`, build tag `integration`) exercising the real SQS wire protocol.
-- End-to-end test (`test/e2e/e2e_test.go`, build tag `e2e`) that builds and runs the real `cmd/telesqs` binary as a subprocess against a live queue.
+- End-to-end test (`test/e2e/e2e_test.go`, build tag `e2e`) that builds and runs the real `cmd/telesqs` binary as a subprocess, driven by a generated `config.yaml`, against a live queue.
 - `Makefile` with `build`/`vet`/`test`/`test-integration`/`test-e2e`/`soak`/`docker-up`/`docker-down` targets.
 - Log lines longer than 2000 bytes are truncated with a `...[snipped N bytes]` marker instead of flooding stderr.
-- README rewritten with a table of contents, a quickstart, the full AWS credential-resolution chain, and the reroute/stale-node design rationale.
+- README rewritten: table of contents, a quickstart split into build-the-binary / run-locally-via-Docker / deploy-on-Linux-servers, the full AWS credential-resolution chain, a Configuration section with worked YAML examples, and the config-driven routing/escalation/stale-node design rationale.
 
 ## v0.1.0 — 2026-07-16
 

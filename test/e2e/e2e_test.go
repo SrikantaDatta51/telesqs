@@ -67,8 +67,39 @@ func buildBinary(t *testing.T) string {
 	return binPath
 }
 
+// writeConfig writes a YAML config equivalent to the old hardcoded env vars:
+// one windowed route for the two health-check metric names, and one
+// immediate route for node_status. This is the same config-driven routing
+// model documented in config.yaml at the repo root.
+func writeConfig(t *testing.T) string {
+	t.Helper()
+	yaml := fmt.Sprintf(`
+queues:
+  - name: fleet-health-events
+    url: %q
+    window: true
+    ttl_seconds: 120
+    match:
+      metrics: ["gpu_health", "ib_health"]
+  - name: fleet-node-status
+    url: %q
+    ttl_seconds: 60
+    match:
+      metrics: ["node_status"]
+
+flush_interval_seconds: 60
+`, queueURL("fleet-health-events"), queueURL("fleet-node-status"))
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(yaml), 0o644); err != nil {
+		t.Fatalf("write config.yaml: %v", err)
+	}
+	return path
+}
+
 func TestE2E_NodeStatusAndHealthEventsRoundTrip(t *testing.T) {
 	binPath := buildBinary(t)
+	configPath := writeConfig(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -81,9 +112,7 @@ func TestE2E_NodeStatusAndHealthEventsRoundTrip(t *testing.T) {
 		"AWS_ACCESS_KEY_ID=test",
 		"AWS_SECRET_ACCESS_KEY=test",
 		"SQS_ENDPOINT_URL="+endpoint(),
-		"SQS_HEALTH_EVENTS_QUEUE_URL="+queueURL("fleet-health-events"),
-		"SQS_NODE_STATUS_QUEUE_URL="+queueURL("fleet-node-status"),
-		"FLUSH_INTERVAL_SECONDS=60", // long enough that only the stdin-close flush fires
+		"TELESQS_CONFIG="+configPath,
 		"LOG_LEVEL=error",
 	)
 	stdin, err := cmd.StdinPipe()

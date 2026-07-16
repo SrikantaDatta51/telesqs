@@ -1,0 +1,79 @@
+# telesqs configuration
+#
+# Queues are defined here, not baked into the binary. Each entry pairs a
+# destination SQS queue with a match condition that decides which metrics
+# get sent there. The same queue name/url may appear in more than one entry
+# with different match conditions (see the escalation example below).
+#
+# Loaded from the path in $TELESQS_CONFIG, or ./config.yaml by default.
+
+queues:
+  # Example 1: route by metric name, windowed per node.
+  #
+  # Every gpu_health / ib_health / nfs_health / bmc_health / node_health
+  # metric is merged into one message per node per flush interval and sent
+  # to fleet-health-events. This is plain name-based routing: no tag or
+  # field condition at all, just "these metric names go to this queue".
+  - name: fleet-health-events
+    url: "https://sqs.us-east-1.amazonaws.com/123456789012/fleet-health-events"
+    window: true
+    ttl_seconds: 120
+    match:
+      metrics: ["gpu_health", "ib_health", "nfs_health", "bmc_health", "node_health"]
+
+  # Example 2: route by metric name only, sent immediately (no windowing).
+  #
+  # node_status is a heartbeat, not a batched check, so it is forwarded the
+  # moment it arrives instead of waiting for the next flush.
+  - name: fleet-node-status
+    url: "https://sqs.us-east-1.amazonaws.com/123456789012/fleet-node-status"
+    ttl_seconds: 60
+    match:
+      metrics: ["node_status"]
+
+  # Example 3: route by a threshold on a field value, to a DIFFERENT queue.
+  #
+  # gpu_health also feeds fleet-health-events above (windowed), but if its
+  # "value" field crosses 90, that single reading is ALSO sent immediately
+  # to fleet-alerts-critical — an escalation path, not a replacement. Both
+  # entries can match the same incoming metric.
+  - name: fleet-alerts-critical
+    url: "https://sqs.us-east-1.amazonaws.com/123456789012/fleet-alerts-critical"
+    ttl_seconds: 30
+    match:
+      metrics: ["gpu_health"]
+      field: "value"
+      operator: ">"
+      threshold: 90
+
+  # Example 4: route by a field's exact value, to a DIFFERENT queue again.
+  #
+  # Every node_status event (heartbeat or synthetic) still goes to
+  # fleet-node-status via Example 2 above, by name, regardless of its
+  # status. This entry additionally sends only the ones whose "status"
+  # field is exactly DOWN to a separate paging queue, so on-call only
+  # gets interrupted for the state change that matters, not every
+  # heartbeat. The stale-node DOWN event this adapter synthesizes (see
+  # stale_node_threshold below) is just a metric with
+  # fields={"status":"DOWN"} like any other, so it is matched here with
+  # no special-cased "synthetic event" branch.
+  - name: fleet-alerts-node-down
+    url: "https://sqs.us-east-1.amazonaws.com/123456789012/fleet-alerts-node-down"
+    ttl_seconds: 30
+    match:
+      metrics: ["node_status"]
+      field: "status"
+      equals: "DOWN"
+
+# How often buffered (window: true) queues are flushed as one message per
+# node. Default 30s if omitted.
+flush_interval_seconds: 30
+
+# Payloads larger than this (marshaled JSON, before encoding) are gzipped
+# and base64-encoded instead of sent raw. Default 8192 if omitted.
+compression_threshold_bytes: 8192
+
+# Number of consecutive flush windows a node can go silent for before
+# telesqs synthesizes a node_status DOWN event for it (see Example 4
+# above for where that event gets routed). Default 3 if omitted.
+stale_node_threshold: 3

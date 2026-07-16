@@ -32,8 +32,8 @@ func main() {
 
 	var publisher *telesqs.Publisher
 	if !cfg.DryRun {
-		if len(cfg.QueueURLs) == 0 {
-			fmt.Fprintln(os.Stderr, "no SQS_*_QUEUE_URL configured and -dry-run not set; nothing to publish to")
+		if len(cfg.Queues) == 0 {
+			fmt.Fprintln(os.Stderr, "no queues configured (see TELESQS_CONFIG) and -dry-run not set; nothing to publish to")
 			os.Exit(1)
 		}
 		client, err := telesqs.NewSQSClient(ctx, cfg.Region, cfg.Endpoint)
@@ -41,16 +41,19 @@ func main() {
 			fmt.Fprintf(os.Stderr, "failed to build SQS client: %v\n", err)
 			os.Exit(1)
 		}
-		publisher = telesqs.NewPublisher(client, cfg.QueueURLs)
+		queueURLs := make(map[string]string, len(cfg.Queues))
+		for _, q := range cfg.Queues {
+			queueURLs[q.Name] = q.URL
+		}
+		publisher = telesqs.NewPublisher(client, queueURLs)
 	}
 
-	_, criticalConfigured := cfg.QueueURLs[telesqs.QueueCritical]
-	agg := telesqs.NewAggregator(cfg.RerouteRules, criticalConfigured, cfg.StaleNodeThreshold)
+	agg := telesqs.NewAggregator(cfg.Queues, cfg.StaleNodeThreshold)
 	envBuilder := telesqs.NewEnvelopeBuilder(cfg.CompressionThresholdB)
 
 	deliver := func(msgs []telesqs.OutboundMessage) {
 		for _, m := range msgs {
-			env, err := envBuilder.Build(m.Queue, m.Payload)
+			env, err := envBuilder.Build(m.TTLSeconds, m.Payload)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "[error] failed to build envelope for node %s: %v\n", m.Node, err)
 				continue
@@ -60,8 +63,8 @@ func main() {
 				fmt.Println(string(out))
 				continue
 			}
-			if err := publisher.PublishBatch(ctx, m.Queue, []telesqs.Envelope{env}); err != nil {
-				fmt.Fprintf(os.Stderr, "[error] publish failed for node %s on queue %v: %v\n", m.Node, m.Queue, err)
+			if err := publisher.PublishBatch(ctx, m.QueueName, []telesqs.Envelope{env}); err != nil {
+				fmt.Fprintf(os.Stderr, "[error] publish failed for node %s on queue %s: %v\n", m.Node, m.QueueName, err)
 			}
 		}
 	}

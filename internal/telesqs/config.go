@@ -3,102 +3,102 @@ package telesqs
 import (
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
-// Config holds everything main.go needs to wire up the adapter, sourced from
-// environment variables so it matches the .env-style convention used
-// elsewhere in this org's Go tooling.
+// Config holds everything main.go needs to wire up the adapter. Only
+// deployment-environment concerns are read from environment variables;
+// everything about *what gets routed where* lives in the YAML file loaded
+// from TELESQS_CONFIG.
 type Config struct {
-	Region string
-
-	// Endpoint overrides the default AWS SQS endpoint. Only ever set to
-	// point at a local emulator (ElasticMQ, via SQS_ENDPOINT_URL) for
-	// integration/e2e testing; empty in production.
+	Region   string
 	Endpoint string
 
-	// QueueURLs maps a logical queue name (as used by router.go's Queue
-	// constants) to its SQS queue URL. Keyed by name rather than hardcoded
-	// to two fields so adding a third named queue is a config change, not
-	// a code change.
-	QueueURLs map[Queue]string
+	Queues []QueueConfig
 
 	FlushInterval         time.Duration
 	CompressionThresholdB int
 	LogLevel              string
 	DryRun                bool
-
-	// RerouteRules are additional escalation rules parsed from
-	// REROUTE_RULES (see rules.go). Empty by default — v0.1's name-based
-	// routing is unaffected unless this is set.
-	RerouteRules []RerouteRule
-
-	// StaleNodeThreshold is how many consecutive missed flush windows
-	// before a node that was previously reporting is declared DOWN. 0 means
-	// "use the aggregator's default" (3).
-	StaleNodeThreshold int
+	StaleNodeThreshold    int
 }
 
-// LoadConfig reads configuration from the environment. It does not validate
-// AWS credentials — that's left to the SDK's default credential chain,
-// which fails at first SQS call with a clear error if misconfigured.
+// fileConfig is the on-disk YAML shape. Example:
+//
+//	queues:
+//	  - name: fleet-health-events
+//	    url: https://sqs.us-east-1.amazonaws.com/123456789012/fleet-health-events
+//	    window: true
+//	    ttl_seconds: 120
+//	    match:
+//	      metrics: [gpu_health, ib_health]
+//
+//	  - name: fleet-alerts-critical
+//	    url: https://sqs.us-east-1.amazonaws.com/123456789012/fleet-alerts-critical
+//	    ttl_seconds: 30
+//	    match:
+//	      metrics: [gpu_health]
+//	      field: value
+//	      operator: ">"
+//	      threshold: 90
+type fileConfig struct {
+	Queues             []QueueConfig `yaml:"queues"`
+	FlushIntervalSecs  int           `yaml:"flush_interval_seconds"`
+	CompressionBytes   int           `yaml:"compression_threshold_bytes"`
+	StaleNodeThreshold int           `yaml:"stale_node_threshold"`
+}
+
+// LoadConfig reads deployment settings from the environment and routing
+// configuration from the YAML file at TELESQS_CONFIG (default
+// "config.yaml"). It does not validate AWS credentials -- that's left to the
+// SDK's default credential chain, which fails at first SQS call with a clear
+// error if misconfigured.
 func LoadConfig() (Config, error) {
 	cfg := Config{
 		Region:                envOr("AWS_DEFAULT_REGION", "us-east-1"),
 		Endpoint:              os.Getenv("SQS_ENDPOINT_URL"),
-		QueueURLs:             make(map[Queue]string),
 		FlushInterval:         30 * time.Second,
 		CompressionThresholdB: 8 * 1024,
 		LogLevel:              envOr("LOG_LEVEL", "info"),
-	}
-
-	if v := os.Getenv("SQS_HEALTH_EVENTS_QUEUE_URL"); v != "" {
-		cfg.QueueURLs[QueueHealthEvents] = v
-	}
-	if v := os.Getenv("SQS_NODE_STATUS_QUEUE_URL"); v != "" {
-		cfg.QueueURLs[QueueNodeStatus] = v
-	}
-	if v := os.Getenv("SQS_CRITICAL_ALERTS_QUEUE_URL"); v != "" {
-		cfg.QueueURLs[QueueCritical] = v
-	}
-
-	if v := os.Getenv("FLUSH_INTERVAL_SECONDS"); v != "" {
-		secs, err := strconv.Atoi(v)
-		if err != nil {
-			return cfg, fmt.Errorf("FLUSH_INTERVAL_SECONDS: %w", err)
-		}
-		cfg.FlushInterval = time.Duration(secs) * time.Second
-	}
-
-	if v := os.Getenv("COMPRESSION_THRESHOLD_BYTES"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return cfg, fmt.Errorf("COMPRESSION_THRESHOLD_BYTES: %w", err)
-		}
-		cfg.CompressionThresholdB = n
 	}
 
 	if v := os.Getenv("DRY_RUN"); v != "" {
 		cfg.DryRun = strings.EqualFold(v, "true") || v == "1"
 	}
 
-	if v := os.Getenv("REROUTE_RULES"); v != "" {
-		rules, err := parseRerouteRules(v)
-		if err != nil {
-			return cfg, fmt.Errorf("REROUTE_RULES: %w", err)
+	path := envOr("TELESQS_CONFIG", "config.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) && cfg.DryRun {
+			// A missing config file is only tolerable in -dry-run smoke
+			// testing, where there's nowhere to publish to anyway.
+			return cfg, nil
 		}
-		cfg.RerouteRules = rules
+		return cfg, fmt.Errorf("reading %s: %w", path, err)
 	}
 
-	if v := os.Getenv("STALE_NODE_THRESHOLD"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return cfg, fmt.Errorf("STALE_NODE_THRESHOLD: %w", err)
-		}
-		cfg.StaleNodeThreshold = n
+	var fc fileConfig
+	if err := yaml.Unmarshal(raw, &fc); err != nil {
+		return cfg, fmt.Errorf("parsing %s: %w", path, err)
 	}
+
+	for _, q := range fc.Queues {
+		if err := q.validate(); err != nil {
+			return cfg, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	cfg.Queues = fc.Queues
+
+	if fc.FlushIntervalSecs > 0 {
+		cfg.FlushInterval = time.Duration(fc.FlushIntervalSecs) * time.Second
+	}
+	if fc.CompressionBytes > 0 {
+		cfg.CompressionThresholdB = fc.CompressionBytes
+	}
+	cfg.StaleNodeThreshold = fc.StaleNodeThreshold
 
 	return cfg, nil
 }

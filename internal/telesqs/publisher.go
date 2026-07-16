@@ -24,7 +24,7 @@ type sqsSender interface {
 
 // NewSQSClient builds a real SQS client using the SDK's default credential
 // chain (env vars, shared config, instance/task role). endpoint overrides
-// the default AWS endpoint when non-empty — this is only ever set to point
+// the default AWS endpoint when non-empty -- this is only ever set to point
 // at a local SQS-compatible emulator (ElasticMQ) for integration/e2e
 // testing; production traffic always leaves endpoint empty and hits real
 // AWS.
@@ -41,33 +41,32 @@ func NewSQSClient(ctx context.Context, region, endpoint string) (*sqs.Client, er
 	}), nil
 }
 
-// Publisher sends batches of envelopes to their target queue. senders is
-// keyed per-queue rather than holding one global client so a v0.2
-// multi-region/multi-account setup can assign a different sender per queue
-// without changing this type's shape.
+// Publisher sends batches of envelopes to their target queue, keyed by the
+// queue name from YAML rather than a fixed set of code constants -- any
+// queue name defined in config.yaml works here without a code change.
 type Publisher struct {
-	senders    map[Queue]sqsSender
-	queueURLs  map[Queue]string
+	senders    map[string]sqsSender
+	queueURLs  map[string]string
 	maxRetries int
 }
 
-func NewPublisher(client sqsSender, queueURLs map[Queue]string) *Publisher {
-	senders := make(map[Queue]sqsSender, len(queueURLs))
-	for q := range queueURLs {
-		senders[q] = client
+func NewPublisher(client sqsSender, queueURLs map[string]string) *Publisher {
+	senders := make(map[string]sqsSender, len(queueURLs))
+	for name := range queueURLs {
+		senders[name] = client
 	}
 	return &Publisher{senders: senders, queueURLs: queueURLs, maxRetries: 5}
 }
 
-// PublishBatch sends envelopes to queue in groups of up to 10 (SQS's
-// SendMessageBatch limit), retrying transient failures with exponential
-// backoff and jitter.
-func (p *Publisher) PublishBatch(ctx context.Context, queue Queue, envs []Envelope) error {
-	sender, ok := p.senders[queue]
+// PublishBatch sends envelopes to the named queue in groups of up to 10
+// (SQS's SendMessageBatch limit), retrying transient failures with
+// exponential backoff and jitter.
+func (p *Publisher) PublishBatch(ctx context.Context, queueName string, envs []Envelope) error {
+	sender, ok := p.senders[queueName]
 	if !ok {
-		return fmt.Errorf("no queue configured for %v", queue)
+		return fmt.Errorf("no queue URL configured for %q", queueName)
 	}
-	url := p.queueURLs[queue]
+	url := p.queueURLs[queueName]
 
 	for start := 0; start < len(envs); start += 10 {
 		end := start + 10
@@ -134,7 +133,7 @@ func (p *Publisher) sendWithRetry(ctx context.Context, sender sqsSender, url str
 
 // isRetryable treats throttling/server-side/network errors as retryable and
 // everything else (bad request, auth, missing queue) as permanent, matching
-// the reliability behavior a v0.1 adapter needs without hardcoding every AWS
+// the reliability behavior this adapter needs without hardcoding every AWS
 // error code.
 func isRetryable(err error) bool {
 	var apiErr smithy.APIError

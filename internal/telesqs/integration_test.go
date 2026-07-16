@@ -42,8 +42,9 @@ func TestIntegration_PublishAndReceive(t *testing.T) {
 		t.Fatalf("NewSQSClient: %v", err)
 	}
 
-	queueURL := integrationQueueURL("fleet-health-events")
-	pub := NewPublisher(client, map[Queue]string{QueueHealthEvents: queueURL})
+	const queueName = "fleet-health-events"
+	queueURL := integrationQueueURL(queueName)
+	pub := NewPublisher(client, map[string]string{queueName: queueURL})
 	envBuilder := NewEnvelopeBuilder(8 * 1024)
 
 	payload := map[string]interface{}{
@@ -54,12 +55,12 @@ func TestIntegration_PublishAndReceive(t *testing.T) {
 			"gpu_health": map[string]interface{}{"status": "OK"},
 		},
 	}
-	env, err := envBuilder.Build(QueueHealthEvents, payload)
+	env, err := envBuilder.Build(120, payload)
 	if err != nil {
 		t.Fatalf("Build envelope: %v", err)
 	}
 
-	if err := pub.PublishBatch(ctx, QueueHealthEvents, []Envelope{env}); err != nil {
+	if err := pub.PublishBatch(ctx, queueName, []Envelope{env}); err != nil {
 		t.Fatalf("PublishBatch: %v", err)
 	}
 
@@ -72,7 +73,7 @@ func TestIntegration_PublishAndReceive(t *testing.T) {
 		t.Fatalf("ReceiveMessage: %v", err)
 	}
 	if len(out.Messages) != 1 {
-		t.Fatalf("expected 1 message on fleet-health-events, got %d", len(out.Messages))
+		t.Fatalf("expected 1 message on %s, got %d", queueName, len(out.Messages))
 	}
 
 	var got Envelope
@@ -105,8 +106,9 @@ func TestIntegration_CompressionRoundTrip(t *testing.T) {
 		t.Fatalf("NewSQSClient: %v", err)
 	}
 
-	queueURL := integrationQueueURL("fleet-node-status")
-	pub := NewPublisher(client, map[Queue]string{QueueNodeStatus: queueURL})
+	const queueName = "fleet-node-status"
+	queueURL := integrationQueueURL(queueName)
+	pub := NewPublisher(client, map[string]string{queueName: queueURL})
 	envBuilder := NewEnvelopeBuilder(16) // force compression on almost anything
 
 	payload := map[string]interface{}{
@@ -114,7 +116,7 @@ func TestIntegration_CompressionRoundTrip(t *testing.T) {
 		"status": "UP",
 		"detail": "a payload large enough to exceed the tiny 16-byte threshold set above",
 	}
-	env, err := envBuilder.Build(QueueNodeStatus, payload)
+	env, err := envBuilder.Build(60, payload)
 	if err != nil {
 		t.Fatalf("Build envelope: %v", err)
 	}
@@ -122,7 +124,7 @@ func TestIntegration_CompressionRoundTrip(t *testing.T) {
 		t.Fatalf("expected gzip compression to kick in, got compression=%q", env.Compression)
 	}
 
-	if err := pub.PublishBatch(ctx, QueueNodeStatus, []Envelope{env}); err != nil {
+	if err := pub.PublishBatch(ctx, queueName, []Envelope{env}); err != nil {
 		t.Fatalf("PublishBatch: %v", err)
 	}
 
@@ -135,7 +137,7 @@ func TestIntegration_CompressionRoundTrip(t *testing.T) {
 		t.Fatalf("ReceiveMessage: %v", err)
 	}
 	if len(out.Messages) != 1 {
-		t.Fatalf("expected 1 message on fleet-node-status, got %d", len(out.Messages))
+		t.Fatalf("expected 1 message on %s, got %d", queueName, len(out.Messages))
 	}
 
 	var got Envelope

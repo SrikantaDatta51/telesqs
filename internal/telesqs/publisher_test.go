@@ -25,23 +25,25 @@ func (f *fakeSender) SendMessageBatch(_ context.Context, input *sqs.SendMessageB
 
 type throttleErr struct{}
 
-func (throttleErr) Error() string        { return "throttled" }
-func (throttleErr) ErrorCode() string    { return "ThrottlingException" }
-func (throttleErr) ErrorMessage() string { return "slow down" }
-func (throttleErr) ErrorFault() smithy.ErrorFault { return smithy.FaultServer }
+func (throttleErr) Error() string                 { return "throttled" }
+func (throttleErr) ErrorCode() string              { return "ThrottlingException" }
+func (throttleErr) ErrorMessage() string           { return "slow down" }
+func (throttleErr) ErrorFault() smithy.ErrorFault  { return smithy.FaultServer }
 
 type permanentErr struct{}
 
-func (permanentErr) Error() string        { return "access denied" }
-func (permanentErr) ErrorCode() string    { return "AccessDenied" }
-func (permanentErr) ErrorMessage() string { return "nope" }
+func (permanentErr) Error() string                { return "access denied" }
+func (permanentErr) ErrorCode() string             { return "AccessDenied" }
+func (permanentErr) ErrorMessage() string          { return "nope" }
 func (permanentErr) ErrorFault() smithy.ErrorFault { return smithy.FaultClient }
+
+const testQueueName = "fleet-node-status"
 
 func testEnvelopes(n int) []Envelope {
 	b := NewEnvelopeBuilder(8 * 1024)
 	envs := make([]Envelope, n)
 	for i := range envs {
-		e, _ := b.Build(QueueNodeStatus, map[string]interface{}{"i": i})
+		e, _ := b.Build(60, map[string]interface{}{"i": i})
 		envs[i] = e
 	}
 	return envs
@@ -55,11 +57,11 @@ func TestPublisher_RetriesThenSucceeds(t *testing.T) {
 		return &sqs.SendMessageBatchOutput{}, nil
 	}}
 	p := &Publisher{
-		senders:    map[Queue]sqsSender{QueueNodeStatus: fake},
-		queueURLs:  map[Queue]string{QueueNodeStatus: "https://example/queue"},
+		senders:    map[string]sqsSender{testQueueName: fake},
+		queueURLs:  map[string]string{testQueueName: "https://example/queue"},
 		maxRetries: 3,
 	}
-	if err := p.PublishBatch(context.Background(), QueueNodeStatus, testEnvelopes(1)); err != nil {
+	if err := p.PublishBatch(context.Background(), testQueueName, testEnvelopes(1)); err != nil {
 		t.Fatalf("expected success after retry, got error: %v", err)
 	}
 	if fake.calls != 2 {
@@ -72,11 +74,11 @@ func TestPublisher_PermanentErrorDoesNotRetry(t *testing.T) {
 		return nil, permanentErr{}
 	}}
 	p := &Publisher{
-		senders:    map[Queue]sqsSender{QueueNodeStatus: fake},
-		queueURLs:  map[Queue]string{QueueNodeStatus: "https://example/queue"},
+		senders:    map[string]sqsSender{testQueueName: fake},
+		queueURLs:  map[string]string{testQueueName: "https://example/queue"},
 		maxRetries: 5,
 	}
-	err := p.PublishBatch(context.Background(), QueueNodeStatus, testEnvelopes(1))
+	err := p.PublishBatch(context.Background(), testQueueName, testEnvelopes(1))
 	if err == nil {
 		t.Fatalf("expected permanent error to be returned")
 	}
@@ -90,11 +92,11 @@ func TestPublisher_GivesUpAfterMaxRetries(t *testing.T) {
 		return nil, throttleErr{}
 	}}
 	p := &Publisher{
-		senders:    map[Queue]sqsSender{QueueNodeStatus: fake},
-		queueURLs:  map[Queue]string{QueueNodeStatus: "https://example/queue"},
+		senders:    map[string]sqsSender{testQueueName: fake},
+		queueURLs:  map[string]string{testQueueName: "https://example/queue"},
 		maxRetries: 2,
 	}
-	err := p.PublishBatch(context.Background(), QueueNodeStatus, testEnvelopes(1))
+	err := p.PublishBatch(context.Background(), testQueueName, testEnvelopes(1))
 	if err == nil {
 		t.Fatalf("expected error after exhausting retries")
 	}
@@ -111,11 +113,11 @@ func TestPublisher_BatchesOverTenEntries(t *testing.T) {
 		return &sqs.SendMessageBatchOutput{}, nil
 	}}
 	p := &Publisher{
-		senders:    map[Queue]sqsSender{QueueNodeStatus: fake},
-		queueURLs:  map[Queue]string{QueueNodeStatus: "https://example/queue"},
+		senders:    map[string]sqsSender{testQueueName: fake},
+		queueURLs:  map[string]string{testQueueName: "https://example/queue"},
 		maxRetries: 1,
 	}
-	if err := p.PublishBatch(context.Background(), QueueNodeStatus, testEnvelopes(25)); err != nil {
+	if err := p.PublishBatch(context.Background(), testQueueName, testEnvelopes(25)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if fake.calls != 3 { // 25 entries -> batches of 10, 10, 5
@@ -137,11 +139,11 @@ func TestPublisher_PartialBatchFailureRetriesOnlyFailed(t *testing.T) {
 		return &sqs.SendMessageBatchOutput{}, nil
 	}}
 	p := &Publisher{
-		senders:    map[Queue]sqsSender{QueueNodeStatus: fake},
-		queueURLs:  map[Queue]string{QueueNodeStatus: "https://example/queue"},
+		senders:    map[string]sqsSender{testQueueName: fake},
+		queueURLs:  map[string]string{testQueueName: "https://example/queue"},
 		maxRetries: 2,
 	}
-	if err := p.PublishBatch(context.Background(), QueueNodeStatus, testEnvelopes(2)); err != nil {
+	if err := p.PublishBatch(context.Background(), testQueueName, testEnvelopes(2)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if fake.calls != 2 {

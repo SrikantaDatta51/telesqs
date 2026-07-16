@@ -12,7 +12,7 @@ import (
 
 func TestEnvelopeBuilder_SmallPayloadSentUncompressed(t *testing.T) {
 	b := NewEnvelopeBuilder(8 * 1024)
-	env, err := b.Build(QueueNodeStatus, map[string]interface{}{"node": "dgx-001", "status": "healthy"})
+	env, err := b.Build(60, map[string]interface{}{"node": "dgx-001", "status": "healthy"})
 	if err != nil {
 		t.Fatalf("Build error: %v", err)
 	}
@@ -26,7 +26,7 @@ func TestEnvelopeBuilder_SmallPayloadSentUncompressed(t *testing.T) {
 		t.Fatalf("expected payload_encoded to be empty for uncompressed message")
 	}
 	if env.TTLSeconds != 60 {
-		t.Fatalf("expected node-status TTL 60, got %d", env.TTLSeconds)
+		t.Fatalf("expected TTL 60, got %d", env.TTLSeconds)
 	}
 	if env.MessageVersion != "1.0" || env.Source != "telegraf-agent" {
 		t.Fatalf("unexpected envelope metadata: %+v", env)
@@ -36,7 +36,7 @@ func TestEnvelopeBuilder_SmallPayloadSentUncompressed(t *testing.T) {
 func TestEnvelopeBuilder_LargePayloadCompressed(t *testing.T) {
 	b := NewEnvelopeBuilder(64) // tiny threshold forces compression in this test
 	big := map[string]interface{}{"node": "dgx-001", "blob": strings.Repeat("x", 1000)}
-	env, err := b.Build(QueueHealthEvents, big)
+	env, err := b.Build(120, big)
 	if err != nil {
 		t.Fatalf("Build error: %v", err)
 	}
@@ -47,7 +47,7 @@ func TestEnvelopeBuilder_LargePayloadCompressed(t *testing.T) {
 		t.Fatalf("expected raw payload to be empty when compressed")
 	}
 	if env.TTLSeconds != 120 {
-		t.Fatalf("expected health-events TTL 120, got %d", env.TTLSeconds)
+		t.Fatalf("expected TTL 120, got %d", env.TTLSeconds)
 	}
 
 	decoded, err := base64.StdEncoding.DecodeString(env.PayloadEncoded)
@@ -73,8 +73,8 @@ func TestEnvelopeBuilder_LargePayloadCompressed(t *testing.T) {
 
 func TestEnvelopeBuilder_SequenceNumberMonotonic(t *testing.T) {
 	b := NewEnvelopeBuilder(8 * 1024)
-	e1, _ := b.Build(QueueNodeStatus, map[string]interface{}{"a": 1})
-	e2, _ := b.Build(QueueNodeStatus, map[string]interface{}{"a": 2})
+	e1, _ := b.Build(60, map[string]interface{}{"a": 1})
+	e2, _ := b.Build(60, map[string]interface{}{"a": 2})
 	if e2.SequenceNumber != e1.SequenceNumber+1 {
 		t.Fatalf("expected monotonic sequence, got %d then %d", e1.SequenceNumber, e2.SequenceNumber)
 	}

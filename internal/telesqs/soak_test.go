@@ -1,4 +1,4 @@
-package main
+package telesqs
 
 import (
 	"fmt"
@@ -25,7 +25,7 @@ func TestSoak_SustainedFleetLoadStableMemory(t *testing.T) {
 	const roundsPerNode = 2000 // ~ a long sustained run's worth of health-check cycles
 	checkNames := []string{"gpu_health", "ib_health", "nfs_health", "bmc_health", "node_health"}
 
-	agg := NewAggregator()
+	agg := NewAggregator(nil, false, 0)
 	envBuilder := NewEnvelopeBuilder(8 * 1024)
 
 	var m0, m1 runtime.MemStats

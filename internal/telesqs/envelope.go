@@ -1,4 +1,4 @@
-package main
+package telesqs
 
 import (
 	"bytes"
@@ -19,10 +19,13 @@ const envelopeSource = "telegraf-agent"
 
 // ttlByQueue mirrors the per-queue TTL documented in sqs-topic-mapping.md:
 // fleet-health-events messages are relevant for 120s, fleet-node-status
-// heartbeats for 60s.
+// heartbeats for 60s. QueueCritical (escalations via REROUTE_RULES, not in
+// sqs-topic-mapping.md) gets a short 30s TTL — by the time an escalation is
+// that stale, a fresher one has likely already superseded it.
 var ttlByQueue = map[Queue]int{
 	QueueHealthEvents: 120,
 	QueueNodeStatus:   60,
+	QueueCritical:     30,
 }
 
 // Envelope is the standard message wrapper every queue in

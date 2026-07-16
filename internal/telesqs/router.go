@@ -1,12 +1,18 @@
-package main
+package telesqs
 
-// Queue is one of the two outbound SQS queues this adapter can route to.
+// Queue is one of the outbound SQS queues this adapter can route to.
 type Queue int
 
 const (
 	QueueNone Queue = iota
 	QueueHealthEvents
 	QueueNodeStatus
+	// QueueCritical is an optional escalation target for reroute rules (see
+	// rules.go) — e.g. a health check reporting status=FAIL, or a node going
+	// down. Unlike the other two queues it has no name-based route: metrics
+	// only reach it via an explicit RerouteRule match, and only if
+	// SQS_CRITICAL_ALERTS_QUEUE_URL is actually configured.
+	QueueCritical
 )
 
 // healthCheckMetricNames matches the namepass list on the fleet-health-events

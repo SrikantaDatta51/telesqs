@@ -1,4 +1,4 @@
-package main
+package telesqs
 
 import (
 	"strings"
@@ -10,7 +10,7 @@ func TestDecodeMetrics(t *testing.T) {
 not valid json
 {"name":"gpu_health","tags":{"node":"dgx-002"},"fields":{"status":"ok"},"timestamp":1700000001}
 `
-	out := decodeMetrics(strings.NewReader(input))
+	out := DecodeMetrics(strings.NewReader(input))
 
 	var got []Metric
 	for m := range out {

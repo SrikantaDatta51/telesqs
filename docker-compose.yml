@@ -1,0 +1,17 @@
+services:
+  # Local SQS-compatible emulator. telesqs's integration and e2e tests point
+  # SQS_ENDPOINT_URL at this instead of real AWS, so the full publish path
+  # (real wire protocol, real batching/retry code) can be exercised on a dev
+  # machine or in CI with zero AWS credentials or cost.
+  elasticmq:
+    image: softwaremill/elasticmq-native:1.5.7
+    ports:
+      - "9324:9324"
+      - "9325:9325" # web UI, http://localhost:9325
+    volumes:
+      - ./deploy/elasticmq.conf:/opt/elasticmq.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9324/?Action=ListQueues"]
+      interval: 2s
+      timeout: 2s
+      retries: 20

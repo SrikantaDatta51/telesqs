@@ -1,4 +1,4 @@
-package main
+package telesqs
 
 import (
 	"context"
@@ -23,13 +23,22 @@ type sqsSender interface {
 }
 
 // NewSQSClient builds a real SQS client using the SDK's default credential
-// chain (env vars, shared config, instance/task role).
-func NewSQSClient(ctx context.Context, region string) (*sqs.Client, error) {
+// chain (env vars, shared config, instance/task role). endpoint overrides
+// the default AWS endpoint when non-empty — this is only ever set to point
+// at a local SQS-compatible emulator (ElasticMQ) for integration/e2e
+// testing; production traffic always leaves endpoint empty and hits real
+// AWS.
+func NewSQSClient(ctx context.Context, region, endpoint string) (*sqs.Client, error) {
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(region))
 	if err != nil {
 		return nil, err
 	}
-	return sqs.NewFromConfig(cfg), nil
+	if endpoint == "" {
+		return sqs.NewFromConfig(cfg), nil
+	}
+	return sqs.NewFromConfig(cfg, func(o *sqs.Options) {
+		o.BaseEndpoint = &endpoint
+	}), nil
 }
 
 // Publisher sends batches of envelopes to their target queue. senders is

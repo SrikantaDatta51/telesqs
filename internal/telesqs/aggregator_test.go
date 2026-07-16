@@ -1,4 +1,4 @@
-package main
+package telesqs
 
 import (
 	"reflect"
@@ -6,7 +6,7 @@ import (
 )
 
 func TestAggregator_NodeStatusPassesThroughImmediately(t *testing.T) {
-	a := NewAggregator()
+	a := NewAggregator(nil, false, 0)
 	msgs := a.Ingest(Metric{
 		Name: "node_status",
 		Tags: map[string]string{"node": "dgx-001", "az": "az1", "cluster": "c1"},
@@ -32,7 +32,7 @@ func TestAggregator_NodeStatusPassesThroughImmediately(t *testing.T) {
 }
 
 func TestAggregator_HealthChecksWindowUntilFlush(t *testing.T) {
-	a := NewAggregator()
+	a := NewAggregator(nil, false, 0)
 
 	if msgs := a.Ingest(Metric{
 		Name:   "gpu_health",
@@ -79,7 +79,7 @@ func TestAggregator_HealthChecksWindowUntilFlush(t *testing.T) {
 }
 
 func TestAggregator_UnknownMetricDropped(t *testing.T) {
-	a := NewAggregator()
+	a := NewAggregator(nil, false, 0)
 	if msgs := a.Ingest(Metric{Name: "cpu_usage", Tags: map[string]string{"node": "dgx-001"}}); msgs != nil {
 		t.Fatalf("expected nil for unrouted metric, got %+v", msgs)
 	}

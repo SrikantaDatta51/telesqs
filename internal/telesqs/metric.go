@@ -1,4 +1,4 @@
-package main
+package telesqs
 
 import (
 	"bufio"
@@ -16,10 +16,10 @@ type Metric struct {
 	Timestamp int64                  `json:"timestamp"` // unix seconds
 }
 
-// decodeMetrics reads newline-delimited JSON metrics from r and sends each
+// DecodeMetrics reads newline-delimited JSON metrics from r and sends each
 // decoded Metric on the returned channel. The channel is closed when r is
 // exhausted or on the first decode error.
-func decodeMetrics(r io.Reader) <-chan Metric {
+func DecodeMetrics(r io.Reader) <-chan Metric {
 	out := make(chan Metric)
 	go func() {
 		defer close(out)

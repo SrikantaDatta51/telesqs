@@ -9,18 +9,20 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/SrikantaDatta51/telesqs/internal/telesqs"
 )
 
 func main() {
 	dryRun := flag.Bool("dry-run", false, "print built envelopes to stdout instead of publishing to SQS")
 	flag.Parse()
 
-	cfg, err := LoadConfig()
+	cfg, err := telesqs.LoadConfig()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config error: %v\n", err)
 		os.Exit(1)
 	}
-	logLevel = cfg.LogLevel
+	telesqs.SetLogLevel(cfg.LogLevel)
 	if *dryRun {
 		cfg.DryRun = true
 	}
@@ -28,28 +30,29 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	var publisher *Publisher
+	var publisher *telesqs.Publisher
 	if !cfg.DryRun {
 		if len(cfg.QueueURLs) == 0 {
 			fmt.Fprintln(os.Stderr, "no SQS_*_QUEUE_URL configured and -dry-run not set; nothing to publish to")
 			os.Exit(1)
 		}
-		client, err := NewSQSClient(ctx, cfg.Region)
+		client, err := telesqs.NewSQSClient(ctx, cfg.Region, cfg.Endpoint)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "failed to build SQS client: %v\n", err)
 			os.Exit(1)
 		}
-		publisher = NewPublisher(client, cfg.QueueURLs)
+		publisher = telesqs.NewPublisher(client, cfg.QueueURLs)
 	}
 
-	agg := NewAggregator()
-	envBuilder := NewEnvelopeBuilder(cfg.CompressionThresholdB)
+	_, criticalConfigured := cfg.QueueURLs[telesqs.QueueCritical]
+	agg := telesqs.NewAggregator(cfg.RerouteRules, criticalConfigured, cfg.StaleNodeThreshold)
+	envBuilder := telesqs.NewEnvelopeBuilder(cfg.CompressionThresholdB)
 
-	deliver := func(msgs []outboundMessage) {
+	deliver := func(msgs []telesqs.OutboundMessage) {
 		for _, m := range msgs {
 			env, err := envBuilder.Build(m.Queue, m.Payload)
 			if err != nil {
-				logf("[error] failed to build envelope for node %s: %v", m.Node, err)
+				fmt.Fprintf(os.Stderr, "[error] failed to build envelope for node %s: %v\n", m.Node, err)
 				continue
 			}
 			if cfg.DryRun {
@@ -57,13 +60,13 @@ func main() {
 				fmt.Println(string(out))
 				continue
 			}
-			if err := publisher.PublishBatch(ctx, m.Queue, []Envelope{env}); err != nil {
-				logf("[error] publish failed for node %s on queue %v: %v", m.Node, m.Queue, err)
+			if err := publisher.PublishBatch(ctx, m.Queue, []telesqs.Envelope{env}); err != nil {
+				fmt.Fprintf(os.Stderr, "[error] publish failed for node %s on queue %v: %v\n", m.Node, m.Queue, err)
 			}
 		}
 	}
 
-	metrics := decodeMetrics(os.Stdin)
+	metrics := telesqs.DecodeMetrics(os.Stdin)
 	ticker := time.NewTicker(cfg.FlushInterval)
 	defer ticker.Stop()
 
